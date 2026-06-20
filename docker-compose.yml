@@ -1,0 +1,134 @@
+# ============================================
+# HERMES AGENT - Docker Compose
+# Sports News Autonomous Platform + Gemma4 AI
+# ============================================
+
+services:
+  # --- PostgreSQL with pgvector ---
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: hermes-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hermes}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hermes_secret_2024}
+      POSTGRES_DB: ${POSTGRES_DB:-hermes_sports}
+    ports:
+      - "5432:5432"
+    volumes:
+      - hermes_pgdata:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/01-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hermes} -d ${POSTGRES_DB:-hermes_sports}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hermes-network
+
+  # --- Ollama (Gemma4 AI Model) ---
+  ollama:
+    image: ollama/ollama:latest
+    container_name: hermes-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - hermes_ollama:/root/.ollama
+    networks:
+      - hermes-network
+    # Si tienes GPU NVIDIA descomenta las siguientes líneas:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # --- Backend (Hermes Agent + API) ---
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: hermes-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hermes}:${POSTGRES_PASSWORD:-hermes_secret_2024}@postgres:5432/${POSTGRES_DB:-hermes_sports}?schema=public
+      BACKEND_PORT: 4000
+      NODE_ENV: ${NODE_ENV:-development}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:e2b}
+      HERMES_COLLECTOR_INTERVAL_MS: ${HERMES_COLLECTOR_INTERVAL_MS:-600000}
+      HERMES_ANALYZER_INTERVAL_MS: ${HERMES_ANALYZER_INTERVAL_MS:-300000}
+      HERMES_MAX_RETRIES: ${HERMES_MAX_RETRIES:-3}
+      HERMES_RATE_LIMIT_MS: ${HERMES_RATE_LIMIT_MS:-2000}
+      HERMES_LOG_LEVEL: ${HERMES_LOG_LEVEL:-info}
+      HERMES_RECENT_NEWS_MAX_AGE_HOURS: ${HERMES_RECENT_NEWS_MAX_AGE_HOURS:-48}
+      HERMES_CATEGORY_DAILY_LIMIT: ${HERMES_CATEGORY_DAILY_LIMIT:-10}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-384}
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-0.78}
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+      - /app/dist
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - hermes-network
+
+  # --- pgAdmin (Visualizador de BD) ---
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: hermes-pgadmin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: alejovidal2606@gmail.com
+      PGADMIN_DEFAULT_PASSWORD: admin1234
+    ports:
+      - "5050:80"
+    volumes:
+      - hermes_pgadmin:/var/lib/pgadmin
+    networks:
+      - hermes-network
+
+  # --- Frontend (Next.js) ---
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: hermes-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_URL: /api
+      API_INTERNAL_URL: http://backend:4000/api
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - hermes-network
+
+volumes:
+  hermes_pgdata:
+    driver: local
+  hermes_pgadmin:
+    driver: local
+  hermes_ollama:
+    driver: local
+
+networks:
+  hermes-network:
+    driver: bridge

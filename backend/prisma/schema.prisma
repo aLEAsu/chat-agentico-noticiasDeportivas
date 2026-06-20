@@ -1,0 +1,139 @@
+// ============================================
+// HERMES AGENT - Prisma Schema
+// PostgreSQL + pgvector
+// ============================================
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector, pg_trgm]
+}
+
+/// Fuentes de noticias deportivas
+model Source {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  url       String
+  logo      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  news      News[]
+
+  @@map("sources")
+}
+
+/// Categorías deportivas
+model Category {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  slug      String   @unique
+  icon      String?
+  color     String?  @default("#3B82F6")
+  createdAt DateTime @default(now())
+  news      News[]
+
+  @@map("categories")
+}
+
+/// Noticias deportivas recolectadas
+model News {
+  id            String        @id @default(cuid())
+  title         String
+  slug          String        @unique
+  description   String?
+  content       String
+  summary       String?       // Resumen generado por IA
+  author        String?
+  imageUrl      String?
+  originalUrl   String        @unique
+  publishedAt   DateTime?
+  scrapedAt     DateTime      @default(now())
+  isPublished   Boolean       @default(false)
+  isAnalyzed    Boolean       @default(false)
+  isFeatured    Boolean       @default(false)
+  viewCount     Int           @default(0)
+  relevanceScore Float?       @default(0)
+  sourceId      String
+  source        Source        @relation(fields: [sourceId], references: [id])
+  categoryId    String?
+  category      Category?     @relation(fields: [categoryId], references: [id])
+  tags          NewsTag[]
+  embedding     NewsEmbedding?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([publishedAt(sort: Desc)])
+  @@index([isPublished])
+  @@index([categoryId])
+  @@index([sourceId])
+  @@map("news")
+}
+
+/// Tags automáticos generados por el analizador
+model Tag {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  slug      String    @unique
+  count     Int       @default(0)
+  createdAt DateTime  @default(now())
+  news      NewsTag[]
+
+  @@map("tags")
+}
+
+/// Relación many-to-many News <-> Tag
+model NewsTag {
+  newsId String
+  tagId  String
+  news   News   @relation(fields: [newsId], references: [id], onDelete: Cascade)
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([newsId, tagId])
+  @@map("news_tags")
+}
+
+/// Embeddings vectoriales para búsqueda semántica
+/// pgvector almacena el vector; se consulta via SQL raw
+model NewsEmbedding {
+  id        String   @id @default(cuid())
+  newsId    String   @unique
+  news      News     @relation(fields: [newsId], references: [id], onDelete: Cascade)
+  // El vector se maneja via raw SQL (Prisma no soporta tipo vector nativamente)
+  createdAt DateTime @default(now())
+
+  @@map("news_embeddings")
+}
+
+/// Tendencias deportivas detectadas
+model Trend {
+  id          String   @id @default(cuid())
+  keyword     String
+  category    String?
+  score       Float    @default(0)
+  newsCount   Int      @default(0)
+  detectedAt  DateTime @default(now())
+  isActive    Boolean  @default(true)
+
+  @@index([score(sort: Desc)])
+  @@map("trends")
+}
+
+/// Logs del sistema Hermes Agent
+model AgentLog {
+  id        String   @id @default(cuid())
+  agent     String   // "collector" | "analyzer"
+  level     String   // "info" | "warn" | "error"
+  message   String
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([agent])
+  @@index([createdAt(sort: Desc)])
+  @@map("agent_logs")
+}
